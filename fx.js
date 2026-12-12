@@ -5,7 +5,7 @@
   window.online_filmix = true;
 
   var LOG_TAG = 'Filmix';
-  var FX_VERSION = '1.2.0';
+  var FX_VERSION = '1.3.0';
   var FX_PROXY_DEFAULT = 'https://cors.jacred.stream/';
   var REQUEST_TIMEOUT = 10000;
   var PROFILE_TIMEOUT = 8000;
@@ -43,9 +43,10 @@
 
   function apiHosts() {
     var last = Lampa.Storage.get('fxapi_host', '');
+    var pinned = Lampa.Storage.get('fxapi_api', '');
 
     return API_HOSTS.slice().sort(function (a, b) {
-      return (b === last) - (a === last);
+      return ((b === pinned) - (a === pinned)) || ((b === last) - (a === last));
     });
   }
 
@@ -1878,6 +1879,24 @@
       fxapi_wl_added: { ru: 'Добавлено в «смотреть позже»', uk: 'Додано в «дивитися пізніше»', en: 'Added to watch later', zh: '已加入稍后观看' },
       fxapi_wl_removed: { ru: 'Убрано из «смотреть позже»', uk: 'Прибрано з «дивитися пізніше»', en: 'Removed from watch later', zh: '已移出稍后观看' },
       fxapi_sync_fail: { ru: 'Не удалось связаться с Filmix', uk: 'Не вдалося зв’язатися з Filmix', en: 'Could not reach Filmix', zh: '无法连接 Filmix' },
+      fxapi_api_title: {
+        ru: 'API сервер Filmix',
+        uk: 'API сервер Filmix',
+        en: 'Filmix API server',
+        zh: 'Filmix API 服务器'
+      },
+      fxapi_api_descr: {
+        ru: 'При ошибке автоматически пробуются остальные серверы',
+        uk: 'У разі помилки автоматично пробуються інші сервери',
+        en: 'Other servers are tried automatically on failure',
+        zh: '失败时自动尝试其他服务器'
+      },
+      fxapi_api_auto: {
+        ru: 'Авто',
+        uk: 'Авто',
+        en: 'Auto',
+        zh: '自动'
+      },
       fxapi_proxy_title: {
         ru: 'CORS прокси Filmix',
         uk: 'CORS проксі Filmix',
@@ -2011,6 +2030,12 @@
     }
 
     Lampa.Params.select('fxapi_token', '', '');
+    Lampa.Params.select('fxapi_api', {
+      '': '#{fxapi_api_auto}',
+      'http://filmixapp.vip': 'filmixapp.vip',
+      'http://filmixapp.cyou': 'filmixapp.cyou',
+      'http://fxapp.biz': 'fxapp.biz'
+    }, '');
     Lampa.Params.select('fxapi_proxy', FX_PROXY_DEFAULT, '');
 
     Lampa.SettingsApi.addComponent({
@@ -2019,7 +2044,7 @@
       icon: '<svg height="57" viewBox="0 0 58 57" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M20 20.3735V45H26.8281V34.1262H36.724V26.9806H26.8281V24.3916C26.8281 21.5955 28.9062 19.835 31.1823 19.835H39V13H26.8281C23.6615 13 20 15.4854 20 20.3735Z" fill="white"/><rect x="2" y="2" width="54" height="53" rx="5" stroke="white" stroke-width="4"/></svg>'
     });
 
-    Lampa.Template.add('settings_fxapi', '<div>\n        <div class="settings-param" data-name="fxapi_profile" data-static="true"></div>\n        <div class="settings-param selector" data-name="fxapi_refresh" data-static="true">\n            <div class="settings-param__name">#{fxapi_refresh_profile}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_proxy" data-type="input" placeholder="https://cors.example.com/">\n            <div class="settings-param__name">#{fxapi_proxy_title}</div>\n            <div class="settings-param__value"></div>\n            <div class="settings-param__descr">#{fxapi_proxy_descr}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_token" data-type="input" placeholder="#{filmix_param_placeholder}">\n            <div class="settings-param__name">#{filmix_param_add_title}</div>\n            <div class="settings-param__value"></div>\n            <div class="settings-param__descr">#{filmix_param_add_descr}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_add" data-static="true">\n            <div class="settings-param__name">#{filmix_param_add_device}</div>\n        </div>\n    </div>');
+    Lampa.Template.add('settings_fxapi', '<div>\n        <div class="settings-param" data-name="fxapi_profile" data-static="true"></div>\n        <div class="settings-param selector" data-name="fxapi_refresh" data-static="true">\n            <div class="settings-param__name">#{fxapi_refresh_profile}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_proxy" data-type="input" placeholder="https://cors.example.com/">\n            <div class="settings-param__name">#{fxapi_proxy_title}</div>\n            <div class="settings-param__value"></div>\n            <div class="settings-param__descr">#{fxapi_proxy_descr}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_api" data-type="select">\n            <div class="settings-param__name">#{fxapi_api_title}</div>\n            <div class="settings-param__value"></div>\n            <div class="settings-param__descr">#{fxapi_api_descr}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_token" data-type="input" placeholder="#{filmix_param_placeholder}">\n            <div class="settings-param__name">#{filmix_param_add_title}</div>\n            <div class="settings-param__value"></div>\n            <div class="settings-param__descr">#{filmix_param_add_descr}</div>\n        </div>\n        <div class="settings-param selector" data-name="fxapi_add" data-static="true">\n            <div class="settings-param__name">#{filmix_param_add_device}</div>\n        </div>\n    </div>');
 
     Lampa.Storage.listener.follow('change', function (e) {
       if (e.name == 'fxapi_token') {
