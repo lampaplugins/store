@@ -5,9 +5,10 @@
   window.online_filmix = true;
 
   var LOG_TAG = 'Filmix';
-  var FX_VERSION = '1.3.0';
+  var FX_VERSION = '1.3.1';
   var FX_PROXY_DEFAULT = 'https://cors.jacred.stream/';
   var REQUEST_TIMEOUT = 10000;
+  var HOST_TIMEOUT = 4000;
   var PROFILE_TIMEOUT = 8000;
   var SEASON_RX = /s(\d+)e(\d+?)_\d+\.mp4/i;
 
@@ -18,7 +19,7 @@
   }
 
   // shortcut: fixed host list instead of ap.gnft.pro/server.json, switch to it if these hosts rotate.
-  var API_HOSTS = ['http://filmixapp.vip', 'http://filmixapp.cyou', 'http://fxapp.biz'];
+  var API_HOSTS = ['http://filmixapp.cyou', 'http://fxapp.biz', 'http://filmixapp.vip'];
   var APK_DEFAULT = '2.2.13';
   var ping_auth;
 
@@ -60,6 +61,9 @@
     var i = 0;
 
     (function next() {
+      // dead host must not eat the whole request timeout: short attempt, the last host gets the full one
+      network.timeout(i < hosts.length - 1 ? HOST_TIMEOUT : REQUEST_TIMEOUT);
+
       var url = getProxyUrl() + hosts[i] + '/api/v2/' + path;
 
       if (query) url = Lampa.Utils.addUrlComponent(url, query);
@@ -91,7 +95,7 @@
     if (!url) return '';
 
     if (url.indexOf('//') === 0) url = 'https:' + url;
-    else if (url.charAt(0) === '/') url = 'https://filmixapp.vip' + url;
+    else if (url.charAt(0) === '/') return getProxyUrl() + apiHosts()[0] + url;
     else if (url.indexOf('http://') === 0) url = 'https://' + url.substring(7);
 
     if (url.indexOf('filmix') > -1 || url.indexOf('thumbs.') > -1) {
