@@ -898,7 +898,8 @@
           }
 
           var playlist = item.season ? items.map(toPlayElement) : [toPlayElement(item)];
-          var first = playlist[0];
+          // Play the clicked item, not playlist[0]; `first` is a separate object so first.playlist is not circular.
+          var first = toPlayElement(item);
 
           if (playlist.length > 1) first.playlist = playlist;
           Lampa.Player.play(first);
