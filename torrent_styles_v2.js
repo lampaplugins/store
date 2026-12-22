@@ -7,7 +7,7 @@
   var LOG_TAG = 'DSO Torrent Styles';
 
   var config = {
-    version: '1.2.1',
+    version: '1.3.0',
     name: 'Torrent Styles',
     pluginId: 'dso_torrent_styles',
     settingsComponent: 'dso_torrent_styles_settings'
@@ -16,7 +16,14 @@
   var defaults = {
     coloredBadges: true,
     enhancedFocus: true,
-    metricStyle: 'both'
+    metricStyle: 'both',
+    audioBadges: true,
+    hideBluRay: 'off'
+  };
+
+  var AUDIO_FILTER_KEYS = {
+    selected: config.pluginId + '_audio_selected',
+    showUnverified: config.pluginId + '_audio_unverified'
   };
 
   var translations = {
@@ -38,8 +45,58 @@
     settings_enhanced_focus_desc: {
       ru: 'Лёгкий zoom на карточках; обводка — нативная белая Lampa',
       en: 'Subtle zoom on cards; focus ring stays native Lampa white'
-    }
+    },
+    settings_audio_badges: { ru: 'Бэйджи аудиокодеков', en: 'Audio codec badges' },
+    settings_audio_badges_desc: {
+      ru: 'Компактные метки кодеков из JacRed ffprobe на карточке торрента',
+      en: 'Compact codec badges from JacRed ffprobe on torrent cards'
+    },
+    settings_hide_bluray: { ru: 'Скрывать Blu-Ray диски', en: 'Hide Blu-Ray discs' },
+    settings_hide_bluray_desc: {
+      ru: 'Скрывать образы и папки дисков (BDMV, BD25–100). Remux и BDRip всегда показываются',
+      en: 'Hide disc folders and images (BDMV, BD25–100). Remux and BDRip are always shown'
+    },
+    settings_hide_bluray_off: { ru: 'Выкл', en: 'Off' },
+    settings_hide_bluray_on: { ru: 'Скрывать', en: 'Hide' },
+    audio_filter_title: { ru: 'Аудиокодеки', en: 'Audio codecs' },
+    audio_filter_any: { ru: 'Любой', en: 'Any' },
+    audio_filter_found_in: { ru: 'Найдено в {0} из {1} проверенных раздач', en: 'Found in {0} of {1} verified torrents' },
+    audio_filter_show_unverified: { ru: 'Показывать непроверенные', en: 'Show unverified' },
+    audio_filter_unverified_count: { ru: 'Раздач без ffprobe: {0}', en: 'Torrents without ffprobe: {0}' },
+    audio_filter_reset: { ru: 'Сбросить аудиокодеки', en: 'Reset audio codecs' },
+    audio_filter_empty: { ru: 'Нет данных ffprobe', en: 'No ffprobe data' },
+    audio_filter_unverified_badge: { ru: 'Не проверено', en: 'Unverified' }
   };
+
+  var CODEC_REGISTRY = [
+    { id: 'ac3', title: 'AC3 (Dolby Digital)', short: 'AC3' },
+    { id: 'eac3', title: 'E-AC3 (Dolby Digital Plus)', short: 'E-AC3' },
+    { id: 'aac', title: 'AAC', short: 'AAC' },
+    { id: 'aac_lc', title: 'AAC-LC', short: 'AAC-LC' },
+    { id: 'dts', title: 'DTS', short: 'DTS' },
+    { id: 'dts_hd_ma', title: 'DTS-HD MA', short: 'DTS-HD MA' },
+    { id: 'dts_hd_hr', title: 'DTS-HD HR', short: 'DTS-HD HR' },
+    { id: 'dts_x', title: 'DTS:X', short: 'DTS:X' },
+    { id: 'truehd', title: 'TrueHD (Dolby TrueHD)', short: 'TrueHD' },
+    { id: 'flac', title: 'FLAC', short: 'FLAC' },
+    { id: 'opus', title: 'Opus', short: 'Opus' },
+    { id: 'vorbis', title: 'Vorbis', short: 'Vorbis' },
+    { id: 'pcm', title: 'PCM', short: 'PCM' },
+    { id: 'mp3', title: 'MP3', short: 'MP3' },
+    { id: 'mpeg_audio', title: 'MPEG Audio', short: 'MPEG' }
+  ];
+
+  var CODEC_MAP = {};
+  (function () {
+    for (var i = 0; i < CODEC_REGISTRY.length; i++) {
+      CODEC_MAP[CODEC_REGISTRY[i].id] = CODEC_REGISTRY[i];
+    }
+  })();
+
+  // Blu-Ray disc matcher (RU/EN tracker naming combinations)
+  // Single-file releases (Remux, BDRip, BRRip) are intentionally never hidden.
+  var RE_BLURAY_DISC = /(?:^|[\s._\-\[\(\/])(?:blu[\s._\-]?ray|bdmv|bd[\s._\-]?(?:25|50|66|100)|bd[\s._\-]?disc|uhd[\s._\-]?bd)(?:$|[\s._\-\]\)\/,])/i;
+  var RE_BLURAY_SINGLE_FILE = /(?:^|[\s._\-\[\(\/])(?:bd[\s._\-]?remux|blu[\s._\-]?ray[\s._\-]?remux|remux|bd[\s._\-]?rip|br[\s._\-]?rip)(?:$|[\s._\-\]\)\/,])/i;
 
   // Lucide (ISC). circle-gauge fills the box; the semicircle gauge sinks to the bottom at 1em.
   function lucideIcon(paths) {
@@ -117,6 +174,9 @@
   var applySettingsTimer = null;
   var torrentRenderHooked = false;
   var settingsRegistered = false;
+  var filtersHooked = false;
+  var pendingBindings = [];
+  var instanceStates = [];
 
   function t(key) {
     var lang =
@@ -167,6 +227,354 @@
     var value = readSetting('metricStyle');
     if (value === 'both' || value === 'icons') return value;
     return 'text';
+  }
+
+  function isAudioBadges() {
+    return readSetting('audioBadges') !== false;
+  }
+
+  function hideBluRayMode() {
+    var value = readSetting('hideBluRay');
+    if (value === 'discs' || value === 'all' || value === true) return 'discs';
+    return 'off';
+  }
+
+  function setHideBluRayMode(mode) {
+    var next = mode === 'discs' || mode === 'all' || mode === true ? 'discs' : 'off';
+    if (typeof Lampa !== 'undefined' && Lampa.Storage && typeof Lampa.Storage.set === 'function') {
+      Lampa.Storage.set(settingKey('hideBluRay'), next);
+    }
+  }
+
+  function getBluRaySummaryText(modeOpt) {
+    var mode = modeOpt || hideBluRayMode();
+    return mode === 'discs' ? translate('settings_hide_bluray_on') : translate('settings_hide_bluray_off');
+  }
+
+  function isArray(v) {
+    return Object.prototype.toString.call(v) === '[object Array]';
+  }
+
+  function uniqueStrings(arr) {
+    var out = [];
+    var seen = {};
+    if (!isArray(arr)) return out;
+    for (var i = 0; i < arr.length; i++) {
+      var val = arr[i];
+      if (typeof val === 'string' && val && !seen[val]) {
+        seen[val] = true;
+        out.push(val);
+      }
+    }
+    return out;
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function trimStr(s) {
+    return typeof s === 'string' ? s.replace(/^\s+|\s+$/g, '') : '';
+  }
+
+  function parseStreamBitrate(val) {
+    if (typeof val === 'number' && !isNaN(val)) return val;
+    if (typeof val !== 'string' || !val) return 0;
+    var n = parseInt(val.replace(/[^\d]/g, ''), 10);
+    return isNaN(n) ? 0 : n;
+  }
+
+  function getSelectedCodecs() {
+    if (typeof Lampa === 'undefined' || !Lampa.Storage || typeof Lampa.Storage.get !== 'function') {
+      return [];
+    }
+    var raw = Lampa.Storage.get(AUDIO_FILTER_KEYS.selected, []);
+    if (!isArray(raw)) return [];
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (typeof raw[i] === 'string' && CODEC_MAP[raw[i]]) out.push(raw[i]);
+    }
+    return uniqueStrings(out);
+  }
+
+  function setSelectedCodecs(list) {
+    if (typeof Lampa === 'undefined' || !Lampa.Storage || typeof Lampa.Storage.set !== 'function') return;
+    Lampa.Storage.set(AUDIO_FILTER_KEYS.selected, uniqueStrings(list || []));
+  }
+
+  function getShowUnverified() {
+    if (typeof Lampa === 'undefined' || !Lampa.Storage || typeof Lampa.Storage.get !== 'function') {
+      return true;
+    }
+    var val = Lampa.Storage.get(AUDIO_FILTER_KEYS.showUnverified, true);
+    return val !== false;
+  }
+
+  function setShowUnverified(flag) {
+    if (typeof Lampa === 'undefined' || !Lampa.Storage || typeof Lampa.Storage.set !== 'function') return;
+    Lampa.Storage.set(AUDIO_FILTER_KEYS.showUnverified, !!flag);
+  }
+
+  function isAudioFilterActive(selectedOpt) {
+    var sel = isArray(selectedOpt) ? selectedOpt : getSelectedCodecs();
+    return sel.length > 0;
+  }
+
+  function isBluRayTitle(title, mode) {
+    var m = mode || hideBluRayMode();
+    if (m === 'off' || m === false) return false;
+    var t = String(title || '');
+    if (!t) return false;
+    return RE_BLURAY_DISC.test(t) && !RE_BLURAY_SINGLE_FILE.test(t);
+  }
+
+  function classifyAudioStream(stream) {
+    if (!stream || typeof stream !== 'object') return [];
+
+    var codecName = trimStr(String(stream.codec_name || '')).toLowerCase();
+    var codecLong = trimStr(String(stream.codec_long_name || '')).toLowerCase();
+    var profile = trimStr(String(stream.profile || '')).toLowerCase();
+    var sampleFmt = trimStr(String(stream.sample_fmt || '')).toLowerCase();
+    var tags = stream.tags && typeof stream.tags === 'object' ? stream.tags : {};
+    var tagTitle = trimStr(String(tags.title || tags.handler_name || ''));
+    var tagTitleLower = tagTitle.toLowerCase();
+    var bitrate =
+      parseStreamBitrate(stream.bit_rate) ||
+      parseStreamBitrate(tags.BPS) ||
+      parseStreamBitrate(tags['BPS-eng']) ||
+      parseStreamBitrate(tags['BPS-rus']);
+
+    var matched = [];
+
+    if (codecName === 'ac3' || codecName === 'ac-3') {
+      matched.push('ac3');
+    } else if (codecName === 'eac3' || codecName === 'e-ac-3' || codecName === 'ec-3') {
+      matched.push('eac3');
+    } else if (codecName === 'aac' || codecName === 'aac_latm') {
+      matched.push('aac');
+      var isHeAac = /he-?aac|sbr|ps\b|aac\s*plus/i.test(profile) || /he-?aac|aac\s*plus/i.test(tagTitleLower);
+      var isLcProfile = profile === 'lc' || /\baac[- ]?lc\b/i.test(profile) || /\blc\b/i.test(profile);
+      var isLcTag = /\baac[- ]?lc\b/i.test(tagTitleLower);
+      if (!isHeAac && (isLcProfile || isLcTag)) {
+        matched.push('aac_lc');
+      }
+    } else if (codecName === 'dts' || codecName === 'dca') {
+      var isDtsX = /dts[:\- ]?x\b|\bdtsx\b/i.test(profile) || /dts[:\- ]?x\b|\bdtsx\b/i.test(tagTitleLower);
+      var isDtsHdMa =
+        /dts[- ]?hd[- ]?ma\b|master\s*audio|\bxll\b/i.test(profile) ||
+        /dts[- ]?hd[- .]?ma\b|\bhd[- .]?ma\b|master\s*audio/i.test(tagTitleLower) ||
+        /^(s16|s16p|s24|s24p|s32|s32p)$/.test(sampleFmt);
+      var isDtsHdHr =
+        /dts[- ]?hd[- ]?hra?\b|high\s*resolution/i.test(profile) ||
+        /dts[- ]?hd[- .]?hr[a]?\b|\bhd[- .]?hra?\b|high\s*resolution/i.test(tagTitleLower) ||
+        (sampleFmt === 'fltp' && bitrate > 1600000);
+
+      if (isDtsX) {
+        matched.push('dts_x');
+      } else if (isDtsHdMa) {
+        matched.push('dts_hd_ma');
+      } else if (isDtsHdHr) {
+        matched.push('dts_hd_hr');
+      } else {
+        matched.push('dts');
+      }
+    } else if (codecName === 'truehd' || codecName === 'mlp') {
+      matched.push('truehd');
+    } else if (codecName === 'flac') {
+      matched.push('flac');
+    } else if (codecName === 'opus') {
+      matched.push('opus');
+    } else if (codecName === 'vorbis') {
+      matched.push('vorbis');
+    } else if (codecName === 'pcm' || codecName.indexOf('pcm_') === 0 || codecLong.indexOf('pcm ') === 0) {
+      matched.push('pcm');
+    } else if (
+      codecName === 'mp3' ||
+      codecName === 'mp3float' ||
+      codecName === 'mp3adu' ||
+      codecName === 'mp3on4'
+    ) {
+      matched.push('mp3');
+    } else if (
+      codecName === 'mp2' ||
+      codecName === 'mp2float' ||
+      codecName === 'mp1' ||
+      codecName === 'mp1float' ||
+      /mpeg audio layer [12]\b/i.test(codecLong)
+    ) {
+      matched.push('mpeg_audio');
+    }
+
+    return uniqueStrings(matched);
+  }
+
+  function analyzeFfprobeStreams(ffprobeData) {
+    var streams = null;
+    if (isArray(ffprobeData)) {
+      streams = ffprobeData;
+    } else if (ffprobeData && isArray(ffprobeData.streams)) {
+      streams = ffprobeData.streams;
+    } else if (ffprobeData && isArray(ffprobeData.audio)) {
+      streams = [];
+      for (var ai = 0; ai < ffprobeData.audio.length; ai++) {
+        var a = ffprobeData.audio[ai];
+        if (!a) continue;
+        streams.push({
+          codec_type: 'audio',
+          codec_name: a.codec_name || a.codec || '',
+          codec_long_name: a.codec_long_name || '',
+          profile: a.profile || '',
+          sample_fmt: a.sample_fmt || '',
+          bit_rate: a.bit_rate || a.bitrate || 0,
+          channels: a.channels || 0,
+          tags: a.tags || {}
+        });
+      }
+    }
+
+    if (!streams || !streams.length) return null;
+
+    var codecs = [];
+    var unknown = [];
+    var audioCount = 0;
+
+    for (var i = 0; i < streams.length; i++) {
+      var st = streams[i];
+      if (!st || typeof st !== 'object') continue;
+      var ctype = trimStr(String(st.codec_type || '')).toLowerCase();
+      if (ctype !== 'audio') continue;
+      audioCount++;
+      var found = classifyAudioStream(st);
+      if (found.length) {
+        for (var j = 0; j < found.length; j++) codecs.push(found[j]);
+      } else {
+        var rawName = trimStr(String(st.codec_name || st.codec_long_name || '')).toLowerCase();
+        if (rawName) unknown.push(rawName);
+      }
+    }
+
+    if (audioCount === 0) return null;
+
+    return {
+      status: 'verified',
+      codecs: uniqueStrings(codecs),
+      unknownCodecs: uniqueStrings(unknown),
+      audioTrackCount: audioCount
+    };
+  }
+
+  function torrentAnalysisKey(element) {
+    if (!element) return '';
+    if (element.MagnetUri) return 'm:' + element.MagnetUri;
+    if (element.Link) return 'l:' + element.Link;
+    if (element.Title) return 't:' + element.Title + '|' + (element.Size || 0);
+    return '';
+  }
+
+  function getOrAnalyzeElement(element, state) {
+    if (!element) return { status: 'unverified', codecs: [], unknownCodecs: [], audioTrackCount: 0 };
+
+    var key = torrentAnalysisKey(element);
+    if (state && state.analysisMap && key && state.analysisMap[key]) {
+      return state.analysisMap[key];
+    }
+
+    if (element.ffprobe) {
+      var parsed = analyzeFfprobeStreams(element.ffprobe);
+      if (parsed) {
+        if (state && state.analysisMap && key) state.analysisMap[key] = parsed;
+        return parsed;
+      }
+    }
+
+    var unverified = { status: 'unverified', codecs: [], unknownCodecs: [], audioTrackCount: 0 };
+    if (state && state.analysisMap && key) state.analysisMap[key] = unverified;
+    return unverified;
+  }
+
+  function passesAudioFilter(analysis, selectedCodecs, showUnverified) {
+    var sel = isArray(selectedCodecs) ? selectedCodecs : getSelectedCodecs();
+    if (!sel.length) return true;
+
+    if (!analysis || analysis.status !== 'verified') {
+      return showUnverified !== false;
+    }
+
+    var codecs = analysis.codecs || [];
+    for (var i = 0; i < sel.length; i++) {
+      if (codecs.indexOf(sel[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  function filterTorrentList(list, state) {
+    if (!isArray(list)) return [];
+    var blurayMode = hideBluRayMode();
+    var selected = getSelectedCodecs();
+    var audioActive = selected.length > 0;
+    var showUnv = getShowUnverified();
+
+    if (blurayMode === 'off' && !audioActive) return list;
+
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!el) continue;
+      if (blurayMode !== 'off' && isBluRayTitle(el.Title, blurayMode)) continue;
+      if (audioActive) {
+        var analysis = getOrAnalyzeElement(el, state);
+        if (!passesAudioFilter(analysis, selected, showUnv)) continue;
+      }
+      out.push(el);
+    }
+    return out;
+  }
+
+  function getAudioFilterSummaryText(selectedOpt) {
+    var sel = isArray(selectedOpt) ? selectedOpt : getSelectedCodecs();
+    if (!sel.length) return translate('audio_filter_any');
+    var labels = [];
+    for (var i = 0; i < sel.length; i++) {
+      var def = CODEC_MAP[sel[i]];
+      labels.push(def ? def.short : sel[i].toUpperCase());
+    }
+    if (labels.length <= 3) return labels.join(', ');
+    return labels.slice(0, 3).join(', ') + ' +' + (labels.length - 3);
+  }
+
+  function computeCodecStats(state) {
+    var raw = state && isArray(state.rawResults) ? state.rawResults : [];
+    var counts = {};
+    var verified = 0;
+    var unverified = 0;
+
+    for (var ci = 0; ci < CODEC_REGISTRY.length; ci++) {
+      counts[CODEC_REGISTRY[ci].id] = 0;
+    }
+
+    for (var i = 0; i < raw.length; i++) {
+      var an = getOrAnalyzeElement(raw[i], state);
+      if (an.status === 'verified') {
+        verified++;
+        for (var j = 0; j < an.codecs.length; j++) {
+          var cid = an.codecs[j];
+          if (typeof counts[cid] === 'number') counts[cid]++;
+        }
+      } else {
+        unverified++;
+      }
+    }
+
+    return {
+      total: raw.length,
+      verified: verified,
+      unverified: unverified,
+      counts: counts
+    };
   }
 
   function isTorrentItemNode(node) {
@@ -228,10 +636,10 @@
   function buildBadgeStyles(styles) {
     var badgeBase = tsExpandSelectors(
       tsBitrateSelector('') +
-      ', ' +
-      '.torrent-item__seeds > span.ts-seeds, ' +
-      '.torrent-item__grabs > span.ts-grabs, ' +
-      '.torrent-item__size.ts-size'
+        ', ' +
+        '.torrent-item__seeds > span.ts-seeds, ' +
+        '.torrent-item__grabs > span.ts-grabs, ' +
+        '.torrent-item__size.ts-size'
     );
 
     styles[badgeBase] = {
@@ -372,6 +780,49 @@
     iconColor(styles, '.ts-metric--both > .ts-ico.ts-bitrate.very-high-bitrate', APPLE.red);
   }
 
+  function buildAudioBadgeStyles(styles) {
+    // Match native Lampa .torrent-item__ffprobe > div / .m-resolution geometry exactly
+    styles['.torrent-list .torrent-item__ffprobe > div.ts-codec-badge'] = {
+      float: 'left',
+      'background-color': 'rgba(0, 0, 0, 0.2)',
+      border: '0',
+      'box-shadow': 'inset 0 0 0 0.1em rgba(255, 255, 255, 0.3)',
+      color: '#fff',
+      '-webkit-text-fill-color': '#fff',
+      'font-size': '1em',
+      'font-weight': '600',
+      'line-height': 'inherit',
+      padding: '0.4em',
+      'margin-right': '0.5em',
+      'margin-top': '0.5em',
+      'border-radius': '0.3em',
+      'white-space': 'nowrap',
+      'text-shadow': 'none',
+      opacity: '1'
+    };
+
+    styles['.torrent-list .torrent-item__ffprobe > div.ts-codec-badge::before'] = {
+      display: 'none'
+    };
+
+    styles['.torrent-list .torrent-item__ffprobe > div.ts-codec-badge--match'] = {
+      'background-color': 'rgba(52, 199, 89, 0.2)',
+      'box-shadow': 'inset 0 0 0 0.1em ' + APPLE.green,
+      color: APPLE.green,
+      '-webkit-text-fill-color': APPLE.green
+    };
+
+    styles['.torrent-list .torrent-item__ffprobe > div.ts-codec-badge--unverified'] = {
+      'background-color': 'rgba(0, 0, 0, 0.15)',
+      'box-shadow': 'none',
+      border: '0.1em dashed rgba(255, 255, 255, 0.28)',
+      color: 'rgba(255, 255, 255, 0.65)',
+      '-webkit-text-fill-color': 'rgba(255, 255, 255, 0.65)',
+      'font-weight': '400',
+      padding: '0.3em 0.4em'
+    };
+  }
+
   function buildStyles(options) {
     options = options || {};
     var styles = {};
@@ -379,6 +830,7 @@
     if (options.badges) buildBadgeStyles(styles);
     if (options.focus) buildFocusStyles(styles);
     if (options.icons) buildIconStyles(styles);
+    if (options.audioBadges) buildAudioBadgeStyles(styles);
 
     return styles;
   }
@@ -406,7 +858,8 @@
       var styles = buildStyles({
         badges: isColoredBadges(),
         focus: isEnhancedFocus(),
-        icons: metricStyle() !== 'text'
+        icons: metricStyle() !== 'text',
+        audioBadges: isAudioBadges()
       });
 
       if (!Object.keys(styles).length) return;
@@ -702,8 +1155,513 @@
     }
   }
 
+  function registerInstanceState(inst, state) {
+    instanceStates.push({ inst: inst, state: state });
+    if (instanceStates.length > 20) instanceStates.shift();
+  }
+
+  function getStateForInstance(inst) {
+    for (var i = instanceStates.length - 1; i >= 0; i--) {
+      if (instanceStates[i].inst === inst) return instanceStates[i].state;
+    }
+    return null;
+  }
+
+  function removeStateForInstance(inst) {
+    for (var i = instanceStates.length - 1; i >= 0; i--) {
+      if (instanceStates[i].inst === inst) {
+        instanceStates.splice(i, 1);
+      }
+    }
+  }
+
+  function getActiveTorrentsContext() {
+    if (typeof Lampa === 'undefined' || !Lampa.Activity || typeof Lampa.Activity.active !== 'function') {
+      return null;
+    }
+    var act = Lampa.Activity.active();
+    if (!act || act.component !== 'torrents' || !act.activity || !act.activity.component) return null;
+    var inst = act.activity.component;
+    return { inst: inst, state: getStateForInstance(inst) };
+  }
+
+  function takePendingBinding(params) {
+    for (var i = pendingBindings.length - 1; i >= 0; i--) {
+      if (pendingBindings[i].params === params) {
+        var found = pendingBindings[i];
+        pendingBindings.splice(i, 1);
+        return found;
+      }
+    }
+    return null;
+  }
+
+  function applyActiveTorrentsFilter() {
+    try {
+      var ctx = getActiveTorrentsContext();
+      if (ctx && ctx.inst && typeof ctx.inst.applyFilter === 'function') {
+        ctx.inst.applyFilter();
+      }
+    } catch (e) {
+      console.error(LOG_TAG, 'apply active filter error:', e);
+    }
+  }
+
+  function updateFilterButtonBadge(inst) {
+    try {
+      if (!inst || typeof inst.render !== 'function') return;
+      var root = inst.render();
+      if (!root || !root.find) return;
+      var btn = root.find('.filter--filter .simple-button__value, .filter--filter .filter__value');
+      if (!btn || !btn.length) return;
+      btn.find('.ts-filter-pill').remove();
+      var parts = [];
+      var selected = getSelectedCodecs();
+      if (selected.length) parts.push(getAudioFilterSummaryText(selected));
+      var brMode = hideBluRayMode();
+      if (brMode !== 'off') parts.push('Blu-Ray: ' + getBluRaySummaryText(brMode));
+      if (!parts.length) return;
+      btn.append(' <span class="ts-filter-pill">· ' + escapeHtml(parts.join(' · ')) + '</span>');
+    } catch (e) {}
+  }
+
+  function removeAllAudioBadges(root) {
+    var scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+    var badges = scope.querySelectorAll('.ts-codec-badge');
+    for (var i = badges.length - 1; i >= 0; i--) {
+      if (badges[i].parentNode) badges[i].parentNode.removeChild(badges[i]);
+    }
+  }
+
+  function renderAudioBadges(node, element) {
+    try {
+      if (!node || !node.querySelector) return;
+      var ffprobeEl = node.querySelector('.torrent-item__ffprobe');
+      if (!ffprobeEl) return;
+
+      var old = ffprobeEl.querySelectorAll('.ts-codec-badge');
+      for (var oi = old.length - 1; oi >= 0; oi--) {
+        if (old[oi].parentNode) old[oi].parentNode.removeChild(old[oi]);
+      }
+
+      if (!isAudioBadges() || !element) return;
+
+      var ctx = getActiveTorrentsContext();
+      var state = ctx && ctx.state ? ctx.state : null;
+      var analysis = getOrAnalyzeElement(element, state);
+      var selected = getSelectedCodecs();
+      var filterActive = selected.length > 0;
+      var added = 0;
+
+      if (analysis.status === 'verified') {
+        if (analysis.codecs.length > 0) {
+          for (var i = 0; i < analysis.codecs.length; i++) {
+            var cid = analysis.codecs[i];
+            var def = CODEC_MAP[cid];
+            var label = def ? def.short : cid.toUpperCase();
+            var isMatch = filterActive && selected.indexOf(cid) !== -1;
+            var badge = document.createElement('div');
+            badge.className = 'ts-codec-badge' + (isMatch ? ' ts-codec-badge--match' : '');
+            badge.textContent = label;
+            ffprobeEl.appendChild(badge);
+            added++;
+          }
+        } else if (analysis.unknownCodecs.length > 0) {
+          var unk = document.createElement('div');
+          unk.className = 'ts-codec-badge';
+          unk.textContent = analysis.unknownCodecs.join(', ').toUpperCase();
+          ffprobeEl.appendChild(unk);
+          added++;
+        }
+      } else if (filterActive) {
+        var unv = document.createElement('div');
+        unv.className = 'ts-codec-badge ts-codec-badge--unverified';
+        unv.textContent = translate('audio_filter_unverified_badge');
+        ffprobeEl.appendChild(unv);
+        added++;
+      }
+
+      if (added > 0) ffprobeEl.classList.remove('hide');
+    } catch (e) {
+      console.error(LOG_TAG, 'audio badge render error:', e);
+    }
+  }
+
+  function isTorrentsFilterSelectMenu(activeObj) {
+    if (!activeObj || !isArray(activeObj.items) || activeObj.items.length < 3) return false;
+    var hasQuality = false;
+    var hasVoice = false;
+    for (var i = 0; i < activeObj.items.length; i++) {
+      var it = activeObj.items[i];
+      if (!it) continue;
+      if (it.stype === 'quality') hasQuality = true;
+      if (it.stype === 'voice') hasVoice = true;
+    }
+    return hasQuality && hasVoice;
+  }
+
+  function openAudioCodecSubmenu(inst, state, reopenParent) {
+    if (typeof Lampa === 'undefined' || !Lampa.Select) return;
+
+    var stats = computeCodecStats(state);
+    var selected = getSelectedCodecs();
+    var showUnv = getShowUnverified();
+    var items = [];
+
+    items.push({
+      title: translate('audio_filter_show_unverified'),
+      subtitle: translate('audio_filter_unverified_count').replace('{0}', String(stats.unverified)),
+      checkbox: true,
+      checked: showUnv,
+      tsAction: 'toggle_unverified'
+    });
+
+    items.push({
+      title: translate('audio_filter_reset'),
+      noselect: true,
+      tsAction: 'reset_codecs'
+    });
+
+    items.push({
+      title: translate('audio_filter_title'),
+      separator: true
+    });
+
+    var visibleCodecs = [];
+    for (var i = 0; i < CODEC_REGISTRY.length; i++) {
+      var def = CODEC_REGISTRY[i];
+      var count = stats.counts[def.id] || 0;
+      var isChecked = selected.indexOf(def.id) !== -1;
+      if (count === 0 && !isChecked) continue;
+      visibleCodecs.push({
+        def: def,
+        count: count,
+        checked: isChecked,
+        order: i
+      });
+    }
+
+    visibleCodecs.sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.order - b.order;
+    });
+
+    if (!visibleCodecs.length) {
+      items.push({
+        title: translate('audio_filter_empty'),
+        noselect: true,
+        noenter: true
+      });
+    } else {
+      for (var vi = 0; vi < visibleCodecs.length; vi++) {
+        var entry = visibleCodecs[vi];
+        items.push({
+          title: entry.def.title,
+          subtitle: translate('audio_filter_found_in')
+            .replace('{0}', String(entry.count))
+            .replace('{1}', String(stats.verified)),
+          checkbox: true,
+          checked: entry.checked,
+          codecId: entry.def.id
+        });
+      }
+    }
+
+    Lampa.Select.show({
+      title: translate('audio_filter_title'),
+      items: items,
+      onCheck: function (item) {
+        if (!item) return;
+        if (item.tsAction === 'toggle_unverified') {
+          setShowUnverified(!!item.checked);
+        } else if (item.codecId) {
+          var current = getSelectedCodecs();
+          var idx = current.indexOf(item.codecId);
+          if (item.checked && idx === -1) current.push(item.codecId);
+          else if (!item.checked && idx !== -1) current.splice(idx, 1);
+          setSelectedCodecs(current);
+        }
+        if (inst && typeof inst.applyFilter === 'function' && (!state || !state.destroyed)) {
+          inst.applyFilter();
+        }
+      },
+      onSelect: function (item) {
+        if (item && item.tsAction === 'reset_codecs') {
+          setSelectedCodecs([]);
+          if (inst && typeof inst.applyFilter === 'function' && (!state || !state.destroyed)) {
+            inst.applyFilter();
+          }
+          openAudioCodecSubmenu(inst, state, reopenParent);
+        }
+      },
+      onBack: function () {
+        if (typeof reopenParent === 'function') reopenParent();
+      }
+    });
+  }
+
+  function openBluRaySubmenu(inst, state, reopenParent) {
+    if (typeof Lampa === 'undefined' || !Lampa.Select) return;
+
+    var current = hideBluRayMode();
+    var items = [
+      {
+        title: translate('settings_hide_bluray_off'),
+        value: 'off',
+        selected: current === 'off'
+      },
+      {
+        title: translate('settings_hide_bluray_on'),
+        subtitle: 'BDMV, BD25/50/66/100, UHD BD (без Remux и BDRip)',
+        value: 'discs',
+        selected: current === 'discs'
+      }
+    ];
+
+    Lampa.Select.show({
+      title: translate('settings_hide_bluray'),
+      items: items,
+      onSelect: function (item) {
+        if (item && item.value) {
+          setHideBluRayMode(item.value);
+          if (inst && typeof inst.applyFilter === 'function' && (!state || !state.destroyed)) {
+            inst.applyFilter();
+          }
+        }
+        if (typeof reopenParent === 'function') reopenParent();
+      },
+      onBack: function () {
+        if (typeof reopenParent === 'function') reopenParent();
+      }
+    });
+  }
+
+  function handleSelectPreshow(event) {
+    if (!event || !event.active) return;
+    var activeObj = event.active;
+    if (!isTorrentsFilterSelectMenu(activeObj)) return;
+
+    var ctx = getActiveTorrentsContext();
+    if (!ctx || !ctx.inst) return;
+
+    var inst = ctx.inst;
+    var state = ctx.state;
+
+    function reopenParentMenu() {
+      if (typeof Lampa === 'undefined' || !Lampa.Select) return;
+      for (var k = 0; k < activeObj.items.length; k++) {
+        var it = activeObj.items[k];
+        if (!it) continue;
+        if (it.stype === 'ts_audio') it.subtitle = getAudioFilterSummaryText();
+        else if (it.stype === 'ts_bluray') it.subtitle = getBluRaySummaryText();
+      }
+      Lampa.Select.show(activeObj);
+    }
+
+    if (!activeObj._tsResetWrapped && typeof activeObj.onSelect === 'function') {
+      var origParentOnSelect = activeObj.onSelect;
+      activeObj._tsResetWrapped = true;
+      activeObj.onSelect = function (a) {
+        if (a && a.reset) {
+          setSelectedCodecs([]);
+        }
+        return origParentOnSelect.apply(this, arguments);
+      };
+    }
+
+    var existingAudioIdx = -1;
+    var existingBluRayIdx = -1;
+    var qualityIdx = -1;
+    for (var i = 0; i < activeObj.items.length; i++) {
+      var item = activeObj.items[i];
+      if (!item) continue;
+      if (item.stype === 'ts_audio') existingAudioIdx = i;
+      if (item.stype === 'ts_bluray') existingBluRayIdx = i;
+      if (item.stype === 'quality') qualityIdx = i;
+    }
+
+    var audioMenuItem = {
+      title: translate('audio_filter_title'),
+      subtitle: getAudioFilterSummaryText(),
+      noselect: true,
+      stype: 'ts_audio',
+      onSelect: function () {
+        openAudioCodecSubmenu(inst, state, reopenParentMenu);
+      }
+    };
+
+    var blurayMenuItem = {
+      title: translate('settings_hide_bluray'),
+      subtitle: getBluRaySummaryText(),
+      noselect: true,
+      stype: 'ts_bluray',
+      onSelect: function () {
+        openBluRaySubmenu(inst, state, reopenParentMenu);
+      }
+    };
+
+    if (existingAudioIdx >= 0) {
+      activeObj.items[existingAudioIdx] = audioMenuItem;
+    } else {
+      var audioInsertAt = qualityIdx >= 0 ? qualityIdx + 1 : 1;
+      activeObj.items.splice(audioInsertAt, 0, audioMenuItem);
+      existingAudioIdx = audioInsertAt;
+      if (existingBluRayIdx >= audioInsertAt) existingBluRayIdx++;
+    }
+
+    if (existingBluRayIdx >= 0) {
+      activeObj.items[existingBluRayIdx] = blurayMenuItem;
+    } else {
+      activeObj.items.splice(existingAudioIdx + 1, 0, blurayMenuItem);
+    }
+  }
+
+  function onTorrentResultsArrived(state, data) {
+    if (!state || state.destroyed || !data || !isArray(data.Results)) return;
+
+    state.dataRef = data;
+    state.rawResults = data.Results.slice();
+    state.analysisMap = {};
+
+    // Pre-analyze inline JacRed ffprobe before torrents.js deletes element.ffprobe on render
+    for (var i = 0; i < state.rawResults.length; i++) {
+      getOrAnalyzeElement(state.rawResults[i], state);
+    }
+  }
+
+  function ensureParserObserver() {
+    if (typeof Lampa === 'undefined' || !Lampa.Parser || typeof Lampa.Parser.get !== 'function') return;
+    if (Lampa.Parser.get._tsObserver) return;
+
+    var origParserGet = Lampa.Parser.get;
+    var observedGet = function (params, oncomplete, onerror) {
+      var binding = takePendingBinding(params);
+      if (!binding) {
+        return origParserGet.apply(this, arguments);
+      }
+      return origParserGet.call(
+        this,
+        params,
+        function (data) {
+          if (data && isArray(data.Results)) {
+            try {
+              onTorrentResultsArrived(binding.state, data);
+            } catch (e) {
+              console.error(LOG_TAG, 'results analysis error:', e);
+            }
+          }
+          if (oncomplete) oncomplete(data);
+        },
+        onerror
+      );
+    };
+    observedGet._tsObserver = true;
+    Lampa.Parser.get = observedGet;
+  }
+
+  function attachTorrentsFilterHooks() {
+    if (filtersHooked) return;
+    if (typeof Lampa === 'undefined' || !Lampa.Component || !Lampa.Select) return;
+
+    filtersHooked = true;
+    ensureParserObserver();
+
+    var OrigTorrents = Lampa.Component.get('torrents');
+    if (OrigTorrents && !OrigTorrents._tsWrapped) {
+      var WrappedTorrents = function (object) {
+        var inst = new OrigTorrents(object);
+        var state = {
+          dataRef: null,
+          rawResults: [],
+          analysisMap: {},
+          destroyed: false
+        };
+
+        registerInstanceState(inst, state);
+
+        if (typeof inst.parse === 'function') {
+          var origParse = inst.parse;
+          inst.parse = function () {
+            ensureParserObserver();
+            pendingBindings.push({ params: object, inst: inst, state: state });
+            if (pendingBindings.length > 20) pendingBindings.shift();
+            return origParse.apply(inst, arguments);
+          };
+        }
+
+        if (typeof inst.sortResults === 'function') {
+          var origSortResults = inst.sortResults;
+          inst.sortResults = function () {
+            if (state.dataRef && state.rawResults) {
+              state.dataRef.Results = state.rawResults;
+            }
+            var res = origSortResults.apply(inst, arguments);
+            if (state.dataRef && isArray(state.dataRef.Results)) {
+              state.rawResults = state.dataRef.Results.slice();
+            }
+            return res;
+          };
+        }
+
+        if (typeof inst.filtred === 'function') {
+          var origFiltred = inst.filtred;
+          inst.filtred = function () {
+            if (state.dataRef && isArray(state.rawResults)) {
+              state.dataRef.Results = filterTorrentList(state.rawResults, state);
+              try {
+                return origFiltred.apply(inst, arguments);
+              } finally {
+                state.dataRef.Results = state.rawResults;
+              }
+            }
+            return origFiltred.apply(inst, arguments);
+          };
+        }
+
+        if (typeof inst.selectedFilter === 'function') {
+          var origSelectedFilter = inst.selectedFilter;
+          inst.selectedFilter = function () {
+            var res = origSelectedFilter.apply(inst, arguments);
+            updateFilterButtonBadge(inst);
+            return res;
+          };
+        }
+
+        if (typeof inst.destroy === 'function') {
+          var origDestroy = inst.destroy;
+          inst.destroy = function () {
+            state.destroyed = true;
+            state.rawResults = [];
+            state.analysisMap = {};
+            state.dataRef = null;
+            removeStateForInstance(inst);
+            return origDestroy.apply(inst, arguments);
+          };
+        }
+
+        return inst;
+      };
+      WrappedTorrents._tsWrapped = true;
+      Lampa.Component.add('torrents', WrappedTorrents);
+    }
+
+    if (Lampa.Select.listener && typeof Lampa.Select.listener.follow === 'function') {
+      Lampa.Select.listener.follow('preshow', handleSelectPreshow);
+    } else if (typeof Lampa.Select.show === 'function' && !Lampa.Select._tsShowWrapped) {
+      var origSelectShow = Lampa.Select.show;
+      Lampa.Select._tsShowWrapped = true;
+      Lampa.Select.show = function (obj) {
+        try {
+          handleSelectPreshow({ active: obj });
+        } catch (e) {}
+        return origSelectShow.call(Lampa.Select, obj);
+      };
+    }
+  }
+
   function applySettingsNow() {
     injectStyles();
+    if (!isAudioBadges()) removeAllAudioBadges(document);
     scheduleUpdate(0);
   }
 
@@ -720,6 +1678,11 @@
 
   function onSettingChange() {
     applySettings();
+  }
+
+  function onFilterSettingChange() {
+    applySettings();
+    applyActiveTorrentsFilter();
   }
 
   function addTranslations() {
@@ -801,8 +1764,44 @@
       },
       onChange: onSettingChange
     });
+
+    Lampa.SettingsApi.addParam({
+      component: config.settingsComponent,
+      param: {
+        name: settingKey('audioBadges'),
+        type: 'trigger',
+        default: defaults.audioBadges
+      },
+      field: {
+        name: translate('settings_audio_badges'),
+        description: translate('settings_audio_badges_desc')
+      },
+      onChange: onFilterSettingChange
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: config.settingsComponent,
+      param: {
+        name: settingKey('hideBluRay'),
+        type: 'select',
+        default: defaults.hideBluRay,
+        values: {
+          off: translate('settings_hide_bluray_off'),
+          discs: translate('settings_hide_bluray_on')
+        }
+      },
+      field: {
+        name: translate('settings_hide_bluray'),
+        description: translate('settings_hide_bluray_desc')
+      },
+      onChange: onFilterSettingChange
+    });
   }
 
+  /**
+   * Lampa: Listener.send('torrent', { type: 'render', element, item })
+   * from src/components/torrents.js
+   */
   function attachTorrentRenderHook() {
     if (torrentRenderHooked) return;
     if (typeof Lampa === 'undefined' || !Lampa.Listener || typeof Lampa.Listener.follow !== 'function') return;
@@ -812,7 +1811,10 @@
     Lampa.Listener.follow('torrent', function (e) {
       if (!e || e.type !== 'render') return;
       var node = tsResolveTorrentNode(e);
-      if (node) updateTorrentStyles(node);
+      if (node) {
+        updateTorrentStyles(node);
+        renderAudioBadges(node, e.element);
+      }
     });
 
     scheduleUpdate(0);
@@ -830,7 +1832,7 @@
           version: config.version,
           component: config.settingsComponent,
           description:
-            'Стили списка торрентов: цветовые бейджи, иконки метрик и фокус карточек. Модалка «Файлы» — нативный фокус Lampa.'
+            'Стили списка торрентов: цветовые бейджи, иконки метрик, фокус карточек, бэйджи и фильтр аудиокодеков (JacRed ffprobe), скрытие Blu-Ray.'
         };
       }
     } catch (e) {
@@ -841,6 +1843,7 @@
   function onAppReady() {
     addTranslations();
     addSettings();
+    attachTorrentsFilterHooks();
     attachTorrentRenderHook();
     registerPlugin();
     applySettingsNow();

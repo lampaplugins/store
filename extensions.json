@@ -160,8 +160,8 @@
           "name": "Torrent Styles",
           "author": "@pavelpikta",
           "link": "https://lampaplugins.github.io/store/torrent_styles_v2.js",
-          "descr": "Улучшенные стили для списка торрентов. Цветная индикация битрейта, сидов, пиров и размера.",
-          "version": "1.2.1"
+          "descr": "Цветные бейджи, иконки и фокус в списке торрентов. Бэйджи и фильтр аудиокодеков (JacRed ffprobe), скрытие Blu-Ray дисков (Remux и BDRip всегда видны).",
+          "version": "1.3.0"
         },
         {
           "name": "Navigation Bar",
