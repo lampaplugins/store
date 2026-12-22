@@ -425,6 +425,14 @@
           "link": "http://plugin.rootu.top/wsoff.js",
           "descr": "Плагин отключает протокол Websocket, помогает при ошибках на некоторых устройствах",
           "available_lampa": 1
+        },
+        {
+          "name": "CineSenseAI",
+          "author": "PluginsCr",
+          "link": "https://pluginscr.github.io/lampa-plugins/cinesense.js",
+          "descr": "Настоящий возраст с причиной, настроение и что может задеть — прямо в карточке; у сериалов — как меняется качество по сезонам",
+          "version": "2.0.0",
+          "available_lampa": 1
         }
       ],
       "hpu": "other"
