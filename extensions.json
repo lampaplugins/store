@@ -178,6 +178,13 @@
           "available_lampa": 1
         },
         {
+          "name": "No Snow",
+          "author": "@pavelpikta",
+          "link": "https://lampaplugins.github.io/store/no-snow.js",
+          "descr": "Отключает автоматический новогодний плагин CUB (snow): колпак на логотипе, пролёт Санты со звуком и пасхалки на карточках фильмов.",
+          "version": "1.0.0"
+        },
+        {
           "name": "LG webOS (виджет)",
           "author": "@pavelpikta",
           "link": "https://lampaplugins.github.io/store/lg.js",
