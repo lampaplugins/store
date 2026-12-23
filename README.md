@@ -58,6 +58,7 @@
 | `a.js` | Служебные настройки (см. файл) |
 | `o.js` | Заготовка |
 | [Shikimori by WaterFAQ](https://water-faq.github.io/lampa-plugins/shikimori.js) (внешний) | Каталог аниме: подборки, фильтры, рейтинг Shikimori и студии анимации |
+| [Ratemify](https://wh1testr1pe.github.io/ratemify/ratemify.js) (внешний) | Оценки IMDb, Кинопоиска и TMDB на постерах, в ленте, в карточках и на экране «Торренты» |
 
 </details>
 

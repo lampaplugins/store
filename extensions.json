@@ -364,6 +364,13 @@
           "available_lampa": 1
         },
         {
+          "name": "Ratemify",
+          "author": "@vanyazorin",
+          "link": "https://wh1testr1pe.github.io/ratemify/ratemify.js",
+          "descr": "Показывает оценки IMDb, Кинопоиска и TMDB на постерах, в ленте, в карточках фильмов и сериалов и на экране «Торренты». Работает с Cardify и без него.",
+          "available_lampa": 1
+        },
+        {
           "name": "Настройка шапки",
           "author": "@and7ey",
           "link": "https://and7ey.github.io/lampa/head_filter.js",
